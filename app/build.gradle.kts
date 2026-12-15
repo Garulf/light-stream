@@ -43,6 +43,7 @@ android {
         buildConfig = true
     }
     packaging.resources.excludes += "META-INF/versions/*/OSGI-INF/MANIFEST.MF"
+    packaging.resources.merges += "META-INF/LICENSE.md"
     testOptions.unitTests.isIncludeAndroidResources = true
 }
 
