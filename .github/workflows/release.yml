@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable draft to rebuild and publish, e.g. 0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_BRANCH: release-please--branches--main--components--light-stream
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      stable: ${{ steps.release.outputs.release_created }}
+      preview: ${{ steps.release.outputs.prs_created }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v5
+      # Pull requests opened by GITHUB_TOKEN do not trigger pull_request workflows.
+      - name: Run CI on the release pull request
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
+
+  publish:
+    needs: release-please
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       needs.release-please.outputs.stable == 'true' ||
+       needs.release-please.outputs.preview == 'true')
+    runs-on: ubuntu-24.04
+    concurrency: publish
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version || needs.release-please.outputs.version }}
+    steps:
+      - name: Select the stable tag or preview branch
+        id: source
+        run: |
+          if [[ -z "$VERSION" ]]; then
+            echo "ref=$RELEASE_BRANCH" >>"$GITHUB_OUTPUT"
+          else
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            echo "ref=refs/tags/v$VERSION" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source.outputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Restore the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TV_SIGNING_KEYSTORE }}
+        run: |
+          : "${KEYSTORE_BASE64:?Set TV_SIGNING_KEYSTORE in the release environment}"
+          umask 077
+          mkdir -p "$RUNNER_TEMP/android"
+          base64 -d <<<"$KEYSTORE_BASE64" >"$RUNNER_TEMP/android/debug.keystore"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/android" >>"$GITHUB_ENV"
+      - name: Build, verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TV_SIGNING_SHA256: ${{ vars.TV_SIGNING_SHA256 }}
+        run: scripts/release.sh "${VERSION:---preview}"
