@@ -1,0 +1,35 @@
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-xml
+  - repo: local
+    hooks:
+      - id: gradle-unit-tests
+        name: gradle unit tests
+        entry: ./gradlew :app:testDebugUnitTest
+        language: system
+        pass_filenames: false
+        stages: [pre-push]
+      - id: release-tests
+        name: release tests
+        entry: bats scripts/test
+        language: system
+        pass_filenames: false
+        stages: [pre-push]
+  - repo: https://github.com/Garulf/readwright
+    rev: v0.5.0
+    hooks:
+      - id: readwright-check
+        stages: [pre-push]
