@@ -16,7 +16,12 @@ Use Left and Right on **Brightness** or **Response** to adjust the lights during
 
 ### What the TV can capture
 
-Android asks for consent for each [screen capture session](https://developer.android.com/media/grow/media-projection). Apps can [block capture](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#FLAG_SECURE). Protected video can appear black even when menus work. External HDMI sources generally bypass the Android screen. If the light test works but a movie stays dark, try an unprotected local video.
+Android asks for consent for each [screen capture session](https://developer.android.com/media/grow/media-projection). Light Stream follows the whole display as you change apps. On some TVs, Android shows a screen sharing icon in the top right until capture stops. Changing notification settings won't hide it.
+
+If the lights go dark when playback starts, press Home.
+
+- **The lights follow the Home screen.** Sync is running. Apps can [block capture](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#FLAG_SECURE), and some TVs send video directly to the display. Either can leave the video black while menus still work. Try an unprotected local video. External HDMI inputs generally bypass Android capture.
+- **The lights stay dark.** Reopen Light Stream and check the sync status. Android can close the dashboard to free memory while sync runs separately. If Android also stops capture, select **Start sync** and approve a new session.
 
 The bridge credentials are encrypted with a key from Android Keystore. Discovery uses local mDNS. The TV needs HTTPS and UDP port 2100 access to the bridge. A changed bridge address or certificate may require pairing again.
 
