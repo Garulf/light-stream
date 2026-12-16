@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseVersion = "0.1.0" // x-release-please-version
+val releaseVersion = "0.1.1" // x-release-please-version
 val preview = providers.gradleProperty("previewNumber").orNull?.toInt()
 val (major, minor, patch) = releaseVersion.split('.').map(String::toInt)
 require(major in 0..209 && minor in 0..99 && patch in 0..99)
