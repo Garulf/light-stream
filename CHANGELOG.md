@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/Garulf/light-stream/compare/v0.1.0...v0.1.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* run light sync separately so Android can reclaim the dashboard ([46909e3](https://github.com/Garulf/light-stream/commit/46909e37ec5c2bf1cdbd7e174a6d719545f171f0))
+
 ## 0.1.0 (2026-12-16)
 
 
