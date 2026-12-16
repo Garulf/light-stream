@@ -176,6 +176,8 @@ fun Dashboard(
                         key(model.tab, model.setup, busy) {
                             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 when {
+                                    model.tab == Tab.SYNC && active ->
+                                        SyncControls(model, sync, initial, start, stop)
                                     busy != null -> {
                                         Heading(busy)
                                         Control("Cancel", initial, action = model::back)
@@ -191,8 +193,6 @@ fun Dashboard(
                                             if (update.beta) "Beta" else "Stable", enabled = !update.busy) { beta(!update.beta) }
                                         Label("Checks every six hours. Android may ask you to confirm installation.", 13, Soft)
                                     }
-                                    model.tab == Tab.SYNC && active ->
-                                        SyncControls(model, sync, initial, start, stop)
                                     active -> {
                                         Heading("Hue Bridge")
                                         Label("Stop sync to change your bridge or Entertainment area.", 16, Soft)

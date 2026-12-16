@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import com.garulf.lightstream.BridgePairing
 import com.garulf.lightstream.BridgeStore
 import com.garulf.lightstream.MainActivity
 import com.garulf.lightstream.R
@@ -30,30 +31,33 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-enum class Phase { IDLE, STARTING, LIVE, STOPPING }
-data class SyncState(val phase: Phase = Phase.IDLE, val error: String? = null)
 
 class ProjectionService : Service() {
     companion object {
         private const val CHANNEL = "sync"
         private const val STOP = "com.garulf.lightstream.STOP"
         private const val GRANT = "projection"
-        val state = MutableStateFlow(SyncState())
-        val tuning = MutableStateFlow(Tuning())
+        private const val PAIRING = "pairing"
+        private const val AREA = "area"
 
         fun start(context: Context, grant: Intent) {
-            context.startForegroundService(Intent(context, ProjectionService::class.java).putExtra(GRANT, grant))
+            // SharedPreferences is process-local. Send the encrypted pairing, never the Hue keys.
+            val store = BridgeStore(context)
+            context.startForegroundService(Intent(context, ProjectionService::class.java)
+                .putExtra(GRANT, grant)
+                .putExtra(PAIRING, store.encryptedPairing)
+                .putExtra(AREA, store.areaId)
+                .putExtras(store.tuning.toBundle()))
         }
 
         fun stop(context: Context) {
@@ -62,12 +66,12 @@ class ProjectionService : Service() {
     }
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
+    private val endpoint = SyncEndpoint()
     private var job: Job? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
-    private val latest = AtomicReference<IntArray?>()
     private val callback = object : MediaProjection.Callback() {
         override fun onStop() = finishSession()
     }
@@ -82,7 +86,12 @@ class ProjectionService : Service() {
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
-    override fun onBind(intent: Intent?) = null
+    override fun onBind(intent: Intent) = endpoint.binder
+
+    override fun onUnbind(intent: Intent): Boolean {
+        endpoint.detach()
+        return false
+    }
 
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -91,8 +100,8 @@ class ProjectionService : Service() {
             return START_NOT_STICKY
         }
         if (job != null) return START_NOT_STICKY
-        state.value = SyncState(Phase.STARTING)
-        job = scope.launch {
+        endpoint.state = SyncState(Phase.STARTING)
+        job = scope.launch(start = CoroutineStart.LAZY) {
             var error: String? = null
             try {
                 val notification = notification()
@@ -101,35 +110,40 @@ class ProjectionService : Service() {
                 } else {
                     startForeground(1, notification)
                 }
-                val grant = requireNotNull(intent?.getParcelableExtra<Intent>(GRANT))
+                val config = requireNotNull(intent?.extras)
+                val grant = requireNotNull(config.getParcelable<Intent>(GRANT))
+                endpoint.tuning = config.tuning()
                 val manager = checkNotNull(getSystemService(MediaProjectionManager::class.java))
                 val capture = checkNotNull(manager.getMediaProjection(Activity.RESULT_OK, grant))
                 projection = capture
                 capture.registerCallback(callback, Handler(Looper.getMainLooper()))
-                stream(capture)
+                stream(capture, config.getString(PAIRING), config.getString(AREA))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = (e as? IOException)?.message ?: "Could not capture this screen. Try starting sync again."
             } finally {
                 releaseCapture()
-                state.value = SyncState(error = error ?: state.value.error)
+                job = null
+                endpoint.state = SyncState(error = error ?: endpoint.state.error)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
+        job?.start()
         return START_NOT_STICKY
     }
 
-    private suspend fun stream(capture: MediaProjection) = withContext(Dispatchers.IO) {
-        val store = BridgeStore(this@ProjectionService)
-        val bridge = HueBridge(store.credentials() ?: throw IOException("Connect your Hue Bridge first."))
-        val area = bridge.areas().firstOrNull { it.id == store.areaId }
+    private suspend fun stream(capture: MediaProjection, pairing: String?, areaId: String?) = withContext(Dispatchers.IO) {
+        if (pairing == null) throw IOException("Connect your Hue Bridge first.")
+        val bridge = HueBridge(BridgePairing.decrypt(pairing))
+        val area = bridge.areas().firstOrNull { it.id == areaId }
             ?: throw IOException("Choose an Entertainment area on the Bridge tab.")
         val sampler = ScreenColors(area.channels.map { Zone(it.x, it.z) })
         val fader = ColorFader(area.channels.size)
         currentCoroutineContext().ensureActive()
-        withContext(Dispatchers.Main) { openDisplay(capture, sampler) }
+        val latest = AtomicReference<IntArray?>()
+        withContext(Dispatchers.Main) { openDisplay(capture, sampler, latest) }
         bridge.start(area).use { stream ->
             currentCoroutineContext().ensureActive()
             val monitor = launch {
@@ -139,12 +153,16 @@ class ProjectionService : Service() {
                 }
             }
             val start = SystemClock.elapsedRealtime()
+            var live = false
             try {
                 while (isActive) {
                     val frame = latest.get()
                     if (frame != null) {
-                        stream.send(fader.next(frame, tuning.value))
-                        state.compareAndSet(SyncState(Phase.STARTING), SyncState(Phase.LIVE))
+                        stream.send(fader.next(frame, endpoint.tuning))
+                        if (!live) {
+                            withContext(Dispatchers.Main) { endpoint.state = SyncState(Phase.LIVE) }
+                            live = true
+                        }
                     } else if (SystemClock.elapsedRealtime() - start > 5_000) {
                         throw IOException("No screen frames received. Check screen capture support on this TV.")
                     }
@@ -156,7 +174,7 @@ class ProjectionService : Service() {
         }
     }
 
-    private fun openDisplay(capture: MediaProjection, sampler: ScreenColors) {
+    private fun openDisplay(capture: MediaProjection, sampler: ScreenColors, latest: AtomicReference<IntArray?>) {
         val metrics = resources.displayMetrics
         val width = 160
         val height = (width * metrics.heightPixels / metrics.widthPixels).coerceIn(1, 160)
@@ -181,12 +199,12 @@ class ProjectionService : Service() {
     }
 
     private fun finishSession(error: String? = null) {
-        if (state.value.phase == Phase.STOPPING) return
+        if (endpoint.state.phase == Phase.STOPPING) return
         if (job == null) {
             stopSelf()
             return
         }
-        state.value = SyncState(Phase.STOPPING, error)
+        endpoint.state = SyncState(Phase.STOPPING, error)
         releaseCapture()
         job?.cancel()
     }

@@ -11,7 +11,7 @@ import com.garulf.lightstream.hue.EntertainmentArea
 import com.garulf.lightstream.hue.HueBridge
 import com.garulf.lightstream.sync.ColorFader
 import com.garulf.lightstream.sync.Phase
-import com.garulf.lightstream.sync.ProjectionService
+import com.garulf.lightstream.sync.SyncConnection
 import com.garulf.lightstream.sync.Tuning
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -27,6 +27,7 @@ enum class Setup { START, FOUND, MANUAL, LINK, AREAS, FORGET }
 
 class StreamModel(application: Application) : AndroidViewModel(application) {
     private val store = BridgeStore(application)
+    internal val sync = SyncConnection(application)
     private var credentials: BridgeCredentials? = null
     private var task: Job? = null
     var tab by mutableStateOf(Tab.SYNC)
@@ -50,7 +51,6 @@ class StreamModel(application: Application) : AndroidViewModel(application) {
     val paired get() = credentials != null
 
     init {
-        ProjectionService.tuning.value = tuning
         work("Checking bridge") {
             val saved = try {
                 withContext(Dispatchers.IO) { store.credentials() }
@@ -157,11 +157,11 @@ class StreamModel(application: Application) : AndroidViewModel(application) {
     fun tune(value: Tuning) {
         tuning = value
         store.tuning = value
-        ProjectionService.tuning.value = value
+        sync.tune(value)
     }
 
     fun testLights() {
-        if (ProjectionService.state.value.phase != Phase.IDLE) return
+        if (sync.state.value.phase != Phase.IDLE) return
         val bridge = credentials ?: return
         val selected = area ?: return
         work("Testing lights") {

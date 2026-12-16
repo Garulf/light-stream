@@ -34,10 +34,20 @@ class MainActivity : ComponentActivity() {
         val updates = AppUpdates.get(this)
         setContent {
             val update by updates.state.collectAsStateWithLifecycle()
-            val sync by ProjectionService.state.collectAsStateWithLifecycle()
+            val sync by model.sync.state.collectAsStateWithLifecycle()
             Dashboard(model, sync, update, ::startSync, { ProjectionService.stop(this) },
                 { updates.performAction(this) }, updates::setAutomatic, updates::setBeta)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.sync.connect()
+    }
+
+    override fun onStop() {
+        model.sync.disconnect()
+        super.onStop()
     }
 
     private fun startSync() {

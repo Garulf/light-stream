@@ -14,8 +14,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 
-class BridgeStore(context: Context) {
-    private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
+internal object BridgePairing {
     private val alias = "lightstream.hue"
 
     private fun key(): SecretKey {
@@ -29,19 +28,31 @@ class BridgeStore(context: Context) {
             .apply { init(spec) }.generateKey()
     }
 
-    fun save(credentials: BridgeCredentials) {
+    fun encrypt(credentials: BridgeCredentials): String {
         val payload = with(credentials) { JSONArray(listOf(address, username, clientKey, certificateSha256)) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = cipher.iv + cipher.doFinal(payload.toString().toByteArray())
-        prefs.edit().putString("pairing", Base64.encodeToString(encrypted, Base64.NO_WRAP)).remove("area").apply()
+        return Base64.encodeToString(encrypted, Base64.NO_WRAP)
     }
 
-    fun credentials(): BridgeCredentials? {
-        val encrypted = Base64.decode(prefs.getString("pairing", null) ?: return null, Base64.NO_WRAP)
+    fun decrypt(pairing: String): BridgeCredentials {
+        val encrypted = Base64.decode(pairing, Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, encrypted, 0, 12))
         val payload = JSONArray(String(cipher.doFinal(encrypted, 12, encrypted.size - 12), Charsets.UTF_8))
         return BridgeCredentials(payload.getString(0), payload.getString(1), payload.getString(2), payload.getString(3))
+    }
+}
+
+class BridgeStore(context: Context) {
+    private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
+
+    internal val encryptedPairing get() = prefs.getString("pairing", null)
+
+    fun credentials() = encryptedPairing?.let(BridgePairing::decrypt)
+
+    fun save(credentials: BridgeCredentials) {
+        prefs.edit().putString("pairing", BridgePairing.encrypt(credentials)).remove("area").apply()
     }
 
     fun forget() = prefs.edit().remove("pairing").remove("area").apply()

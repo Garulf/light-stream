@@ -30,6 +30,7 @@
         <service
             android:name=".sync.ProjectionService"
             android:exported="false"
+            android:process=":sync"
             android:foregroundServiceType="mediaProjection" />
         <receiver android:name=".update.UpdateResultReceiver" android:exported="false" />
     </application>
